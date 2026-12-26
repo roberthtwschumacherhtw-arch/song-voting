@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Song-Voting</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; max-width: 30rem; margin: 0 auto; padding: 1rem; }
+  input, button { font: inherit; padding: .75rem; border-radius: .5rem; border: 1px solid gray; width: 100%; box-sizing: border-box; margin: .25rem 0; }
+  button { cursor: pointer; }
+  button[aria-pressed="true"] { background: #5b3df5; color: white; border-color: #5b3df5; }
+  li { margin: .5rem 0; }
+</style>
+</head>
+<body>
+<main id="app">Lädt…</main>
+<script type="module">
+import { SONGS, YEARS, allVoted, tally } from './logic.js';
+import { store, demo } from './store.js';
+
+const app = document.getElementById('app');
+// Demo: jeder Tab ist ein eigener Spieler. Online: Handy behält seine Identität.
+const memory = demo ? sessionStorage : localStorage;
+const me = memory.getItem('id') ?? Math.random().toString(36).slice(2, 10);
+memory.setItem('id', me);
+
+const el = (tag, text = '', props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
+const fail = e => alert('Verbindung fehlgeschlagen: ' + e.message);
+
+function start(error = '') {
+  const name = el('input', '', { placeholder: 'Dein Name', maxLength: 20, ariaLabel: 'Dein Name', value: memory.getItem('name') ?? '' });
+  const code = el('input', '', { placeholder: 'Raumcode', maxLength: 4, ariaLabel: 'Raumcode', value: location.hash.slice(1) });
+
+  async function enter(create) {
+    const n = name.value.trim();
+    if (!n) return name.focus();
+    const c = create ? Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.random() * 24 | 0]).join('') : code.value.trim().toUpperCase();
+    if (!/^[A-Z]{4}$/.test(c)) return code.focus();
+    try {
+      const room = await store.get(c);
+      if (!create && !room) return start('Raum ' + c + ' gibt es nicht.');
+      if (create) await store.set(c, 'host', me);
+      await store.set(c, 'players/' + me, n);
+      memory.setItem('name', n);
+      location.hash = c;
+      store.listen(c, r => render(c, r));
+    } catch (e) { fail(e); }
+  }
+
+  app.replaceChildren(
+    el('h1', 'Song-Voting'),
+    el('p', demo ? 'Demo-Modus: funktioniert nur mit mehreren Tabs auf diesem Gerät.' : ''),
+    el('p', error, { role: 'alert' }),
+    name, code,
+    el('button', 'Raum beitreten', { onclick: () => enter(false) }),
+    el('button', 'Neuen Raum erstellen', { onclick: () => enter(true) }),
+  );
+}
+
+function render(code, room) {
+  const { players = {}, host } = room;
+  const index = room.index ?? 0;
+  const year = YEARS[index];
+  const votes = room.votes?.[year] ?? {};
+  const revealed = room.revealed?.[year];
+  const isHost = host === me;
+  const write = (path, value) => store.set(code, path, value).catch(fail);
+
+  if (!revealed && allVoted(players, votes)) return void write('revealed/' + year, true);
+
+  const nodes = [
+    el('p', `Raum ${code} · ${Object.values(players).join(', ')}`),
+    el('h1', year),
+  ];
+
+  if (revealed) {
+    const list = el('ol');
+    for (const { song, names } of tally(SONGS[year], players, votes)) {
+      if (!names.length) continue;
+      const item = el('li');
+      item.append(el('strong', song), el('div', `${names.length}× · ${names.join(', ')}`));
+      list.append(item);
+    }
+    nodes.push(list);
+    if (index === YEARS.length - 1) nodes.push(el('p', 'Das war das letzte Jahr. 🎉'));
+    else if (isHost) nodes.push(el('button', 'Nächstes Jahr', { onclick: () => write('index', index + 1) }));
+  } else {
+    nodes.push(el('p', `${Object.keys(votes).length} von ${Object.keys(players).length} haben abgestimmt`));
+    SONGS[year].forEach((song, i) => nodes.push(el('button', song, {
+      ariaPressed: String(votes[me] === i),
+      onclick: () => write(`votes/${year}/${me}`, i),
+    })));
+    if (isHost && Object.keys(votes).length) nodes.push(el('hr'), el('button', 'Jetzt aufdecken (ohne auf alle zu warten)', {
+      onclick: () => write('revealed/' + year, true),
+    }));
+  }
+  app.replaceChildren(...nodes);
+}
+
+start();
+</script>
+</body>
+</html>

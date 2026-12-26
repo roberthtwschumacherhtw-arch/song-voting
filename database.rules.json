@@ -1,0 +1,12 @@
+{
+  "rules": {
+    "rooms": {
+      "$code": {
+        ".read": true,
+        ".write": "$code.matches(/^[A-Z]{4}$/)",
+        "players": { "$id": { ".validate": "newData.isString() && newData.val().length <= 20" } },
+        "votes": { "$year": { "$id": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9" } } }
+      }
+    }
+  }
+}
