@@ -57,6 +57,7 @@
   .row.off i { color: var(--dim); }
   .row.now, .row[aria-pressed="true"] { background: #fff; color: var(--ink); }
   .row.now i, .row.now small, .row[aria-pressed="true"] i, .row[aria-pressed="true"] small { color: var(--pink); }
+  .row.now:focus-visible, .row[aria-pressed="true"]:focus-visible { outline-color: var(--pink); }
   .chart.picked .row[aria-pressed="false"] { color: var(--dim); }
   .listen { flex: none; width: 4.5rem; padding: 0; font-size: .875rem; background: transparent; box-shadow: inset 2px 0 0 var(--line); }
 
