@@ -165,7 +165,8 @@ function playAudio(song) {
 
 function playSong(song) {
   current = song;
-  if (!videos[song] || !ytReady) return playAudio(song);
+  // Ohne Video: Hörprobe statt YouTube (keine Werbung); fehlt sie, bleibt nur das Video
+  if (!videos[song] || !ytReady || (memory.getItem('noVideo') && previews[song])) return playAudio(song);
   audio.pause();
   mode = 'yt';
   showVideo(true);
@@ -425,6 +426,15 @@ function render(code, room) {
     if (!isDisplay) bar.push(el('button', saved ? 'Gespeichert. Zum Ändern neu wählen.' : selected === undefined ? 'Wähle ein Lied' : 'Stimme abgeben: ' + parts(songs[selected])[0], {
       className: 'primary', disabled: saved || selected === undefined, onclick: () => write(`votes/${year}/${me}`, selected),
     }));
+  }
+  if (isHost) {
+    const off = !!memory.getItem('noVideo');
+    nodes.push(el('button', off ? 'Video wieder einschalten' : 'Ohne Video (keine Werbung)', { className: 'ghost', onclick: () => {
+      stop();
+      audio.removeAttribute('src'); // damit Abspielen in der neuen Art neu startet
+      off ? memory.removeItem('noVideo') : memory.setItem('noVideo', '1');
+      render(code, room);
+    } }));
   }
   nodes.push(el('footer', 'Videos: YouTube · Hörproben: Apple iTunes'));
   if (bar.length) nodes.push(box('div', { className: 'bar' }, ...bar));
