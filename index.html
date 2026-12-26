@@ -11,15 +11,82 @@
   button { cursor: pointer; }
   button[aria-pressed="true"] { background: #5b3df5; color: white; border-color: #5b3df5; }
   li { margin: .5rem 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: .75rem 0; }
+  .grid > div { display: flex; flex-direction: column; }
+  .tile { flex: 1; min-height: 5rem; margin: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: .5rem; border: 1px solid gray; border-radius: .75rem; box-sizing: border-box; width: 100%; overflow-wrap: anywhere; }
+  .hidden { font-size: 1.75rem; background: #8884; }
+  .current { outline: 3px solid #5b3df5; }
+  .flip { animation: flip .6s both; }
+  @keyframes flip { from { transform: rotateY(90deg); } }
+  @media (prefers-reduced-motion: reduce) { .flip { animation: none; } }
+  .controls { display: flex; gap: .5rem; }
+  #video iframe { width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0; }
 </style>
 </head>
 <body>
+<div id="video" hidden><div id="yt"></div></div>
 <main id="app">Lädt…</main>
 <script type="module">
 import { SONGS, YEARS, allVoted, tally } from './logic.js';
 import { store, demo } from './store.js';
+import previews from './previews.js';
+import videos from './videos.js';
 
 const app = document.getElementById('app');
+const audio = new Audio(); // nur das Handy des Hosts spielt ab
+const revealedAt = {}; // damit die Aufdeck-Animation beim Neuzeichnen nicht von vorn beginnt
+
+// Video über YouTube, sonst (oder bei gesperrtem Video) die Apple-Hörprobe.
+const START = 45; // Sekunden; shortcut: fester Einstieg, pro Song einstellbar machen, falls er oft unpassend ist
+const videoBox = document.getElementById('video');
+let yt, ytReady = false, mode = 'audio', onDone = null, redraw = () => {}, current = '', startedAt = 0;
+
+function loadYouTube() {
+  if (yt !== undefined) return;
+  yt = null;
+  window.onYouTubeIframeAPIReady = () => {
+    yt = new YT.Player('yt', {
+      playerVars: { playsinline: 1, rel: 0 },
+      events: {
+        onReady: () => { ytReady = true; },
+        onStateChange: e => {
+          // YouTube meldet das Ende manchmal doppelt
+          if (e.data === 0 && mode === 'yt' && Date.now() - startedAt > 5000) { startedAt = Date.now(); onDone?.(); }
+          redraw();
+        },
+        onError: () => playAudio(current),
+      },
+    });
+  };
+  document.head.append(Object.assign(document.createElement('script'), { src: 'https://www.youtube.com/iframe_api' }));
+}
+
+function stop() {
+  audio.pause();
+  if (ytReady) yt.stopVideo();
+  videoBox.hidden = true;
+}
+
+function playAudio(song) {
+  stop();
+  mode = 'audio';
+  if (previews[song]) { audio.src = previews[song]; audio.play().catch(() => {}); }
+  else audio.removeAttribute('src');
+}
+
+function playSong(song) {
+  current = song;
+  if (!videos[song] || !ytReady) return playAudio(song);
+  audio.pause();
+  mode = 'yt';
+  videoBox.hidden = false;
+  startedAt = Date.now();
+  yt.loadVideoById({ videoId: videos[song], startSeconds: START, endSeconds: START + 30 });
+}
+
+const isPlaying = () => mode === 'yt' ? [1, 3].includes(yt.getPlayerState()) : !audio.paused;
+const pause = () => mode === 'yt' ? yt.pauseVideo() : audio.pause();
 // Demo: jeder Tab ist ein eigener Spieler. Online: Handy behält seine Identität.
 const memory = demo ? sessionStorage : localStorage;
 const me = memory.getItem('id') ?? Math.random().toString(36).slice(2, 10);
@@ -59,6 +126,7 @@ function start(error = '') {
 }
 
 function render(code, room) {
+  if (!room) return; // Raum wurde in der Datenbank gelöscht
   const { players = {}, host } = room;
   const index = room.index ?? 0;
   const year = YEARS[index];
@@ -67,7 +135,49 @@ function render(code, room) {
   const isHost = host === me;
   const write = (path, value) => store.set(code, path, value).catch(fail);
 
-  if (!revealed && allVoted(players, votes)) return void write('revealed/' + year, true);
+  const songs = SONGS[year];
+  const last = songs.length - 1;
+  const seen = room.seen?.[year] ?? -1; // bis zu welcher Kachel aufgedeckt ist
+  const now = room.now?.[year] ?? 0;
+  const voting = room.voting?.[year];
+
+  if (voting && !revealed && allVoted(players, votes)) return void write('revealed/' + year, true);
+
+  // play() muss direkt aus dem Klick heraus laufen, sonst blockiert das Handy den Ton.
+  function play(i) {
+    playSong(songs[i]);
+    write('now/' + year, i);
+    if (i > (room.seen?.[year] ?? -1)) write('seen/' + year, i);
+  }
+  redraw = audio.onplay = audio.onpause = () => render(code, room);
+  onDone = audio.onended = !voting && now < last ? () => play(now + 1) : null;
+  if (isHost) loadYouTube();
+
+  function resume() {
+    if (mode === 'yt' && yt.getPlayerState() === 2) yt.playVideo();
+    else if (mode === 'audio' && audio.src && !audio.ended) audio.play();
+    else play(now);
+  }
+
+  function tile(song, i) {
+    const hidden = !voting && i > seen;
+    const text = hidden ? String(i + 1) + ' ?' : song + (previews[song] || videos[song] ? '' : ' (keine Hörprobe)');
+    const clickable = voting || (isHost && !hidden);
+    const node = el(clickable ? 'button' : 'div', text, {
+      className: 'tile' + (hidden ? ' hidden' : '') + (!voting && i === now && seen >= 0 ? ' current' : ''),
+    });
+    if (!hidden) {
+      node.classList.add('flip');
+      node.style.animationDelay = (revealedAt[year + ':' + i] ??= Date.now()) - Date.now() + 'ms';
+    }
+    if (voting) node.ariaPressed = String(votes[me] === i);
+    if (clickable) node.onclick = voting ? () => write(`votes/${year}/${me}`, i) : () => play(i);
+    const cell = el('div');
+    cell.append(node);
+    if (voting && isHost && (previews[song] || videos[song])) cell.append(el('button', '▶ Anhören', { ariaLabel: 'Anhören: ' + song, onclick: () => play(i) }));
+    return cell;
+  }
+  const grid = () => { const g = el('div', '', { className: 'grid' }); g.append(...songs.map(tile)); return g; };
 
   const nodes = [
     el('p', `Raum ${code} · ${Object.values(players).join(', ')}`),
@@ -84,17 +194,30 @@ function render(code, room) {
     }
     nodes.push(list);
     if (index === YEARS.length - 1) nodes.push(el('p', 'Das war das letzte Jahr. 🎉'));
-    else if (isHost) nodes.push(el('button', 'Nächstes Jahr', { onclick: () => write('index', index + 1) }));
+    else if (isHost) nodes.push(el('button', 'Nächstes Jahr', { onclick: () => { stop(); write('index', index + 1); } }));
+  } else if (!voting) {
+    nodes.push(el('p', isHost ? 'Spiel die Lieder ab. Alle anderen sehen die Kacheln mit.' : 'Der Host spielt die Lieder ab. Hört gut zu!'), grid());
+    if (isHost) {
+      if (seen < 0) nodes.push(el('button', '▶ Erstes Lied abspielen', { onclick: () => play(0) }));
+      else {
+        const controls = el('div', '', { className: 'controls' });
+        controls.append(
+          el('button', '⏮ Zurück', { disabled: now === 0, onclick: () => play(now - 1) }),
+          el('button', isPlaying() ? '⏸ Pause' : '▶ Abspielen', { onclick: () => isPlaying() ? pause() : resume() }),
+          el('button', '⏭ Weiter', { disabled: now === last, onclick: () => play(now + 1) }),
+        );
+        nodes.push(controls);
+      }
+      if (seen === last) nodes.push(el('button', '🗳 Jetzt abstimmen', { onclick: () => { stop(); write('voting/' + year, true); } }));
+    }
   } else {
-    nodes.push(el('p', `${Object.keys(votes).length} von ${Object.keys(players).length} haben abgestimmt`));
-    SONGS[year].forEach((song, i) => nodes.push(el('button', song, {
-      ariaPressed: String(votes[me] === i),
-      onclick: () => write(`votes/${year}/${me}`, i),
-    })));
+    nodes.push(el('p', `Welches Lied ist am ikonischsten? ${Object.keys(votes).length} von ${Object.keys(players).length} haben abgestimmt`), grid());
+    if (isHost && isPlaying()) nodes.push(el('button', '⏸ Pause', { onclick: pause }));
     if (isHost && Object.keys(votes).length) nodes.push(el('hr'), el('button', 'Jetzt aufdecken (ohne auf alle zu warten)', {
       onclick: () => write('revealed/' + year, true),
     }));
   }
+  nodes.push(el('small', 'Videos: YouTube · Hörproben: Apple iTunes'));
   app.replaceChildren(...nodes);
 }
 

@@ -29,6 +29,40 @@ export const SONGS = {
 };
 export const YEARS = Object.keys(SONGS);
 
+const norm = s => s.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// Wählt aus den Apple-Suchtreffern das Original zu "Titel – Interpret" (keine Karaoke-/Cover-Version).
+export function pick(song, results) {
+  const [title, artist] = song.split(' – ');
+  const wantTitle = norm(title.replace(/\(.*?\)/g, ''));
+  const wantArtist = norm(artist.split(/ & | feat\. |, /)[0]);
+  const unwanted = /karaoke|tribute|instrumental|live|remix|sped up|slowed|made famous/i;
+  return results.find(r =>
+    r.previewUrl &&
+    norm(r.artistName).includes(wantArtist) &&
+    norm(r.trackName).includes(wantTitle) &&
+    (/remix/i.test(title) || !unwanted.test(r.trackName)));
+}
+
+// YouTube liefert Titel HTML-kodiert (&#39; &amp;).
+const decode = s => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+
+// Bevorzugt das offizielle Video (Kanal des Interpreten, dann "official"); "Topic"-Kanäle zeigen nur ein Standbild.
+export function pickVideo(song, items) {
+  const [title, artist] = song.split(' – ');
+  const wantTitle = norm(title.replace(/\(.*?\)/g, ''));
+  const wantArtist = norm(artist.split(/ & | feat\. |, /)[0]);
+  const text = v => decode(v.snippet.title);
+  const channel = v => v.snippet.channelTitle;
+  const fits = items.filter(v =>
+    norm(text(v)).includes(wantTitle) &&
+    !/karaoke|cover|lyrics?\b|live|reaction|sped up|slowed/i.test(text(v).replace(title, '')));
+  const byArtist = v => norm(channel(v)).includes(wantArtist);
+  const official = v => /official|offiziell/i.test(text(v)) && norm(text(v)).includes(wantArtist);
+  const moving = fits.filter(v => !channel(v).endsWith('- Topic'));
+  return moving.find(byArtist) ?? moving.find(official) ?? fits.find(byArtist);
+}
+
 export const allVoted = (players, votes) =>
   Object.keys(players).length > 0 && Object.keys(players).every(id => id in votes);
 
