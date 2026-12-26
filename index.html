@@ -87,7 +87,20 @@
   .controls { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: .5rem; }
   .controls button:nth-child(2) { background: var(--pink); }
   footer { font-size: .75rem; color: var(--dim); padding: .75rem 0; }
-  #video { position: sticky; top: 0; z-index: 2; }
+  a.link { display: block; text-align: center; margin-top: .75rem; padding: 1rem; background: #fff; color: var(--ink); font-weight: 900; }
+  /* iPad quer / Fernseher: Video links, Liste rechts; ohne Video zweispaltige Liste */
+  @media (min-width: 56rem) and (orientation: landscape) {
+    html { font-size: clamp(15px, 1.45vw, 28px); }
+    body { max-width: none; }
+    body:not(.has-video) main { max-width: 64rem; width: 100%; margin-inline: auto; }
+    body:not(.has-video) ol.chart:not(.recap) { display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, auto); column-gap: 1.5rem; }
+    body.has-video { display: grid; grid-template-columns: 58% 42%; }
+    body.has-video #video { height: 100dvh; display: flex; align-items: center; background: var(--ink); }
+    body.has-video .big, body.has-video .third { display: none; }
+    body.has-video .row { min-height: 2.75rem; }
+  }
+  #video { position: sticky; top: 0; z-index: 2; align-self: start; }
+  #video > * { width: 100%; }
   #video iframe { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0; }
   @media (prefers-reduced-motion: reduce) { *, .slam, .wipe, .result { animation: none !important; transition: none !important; } }
 </style>
@@ -96,7 +109,7 @@
 <div id="video" hidden><div id="yt"></div></div>
 <main id="app"><p class="meta">Lädt…</p></main>
 <script type="module">
-import { SONGS, YEARS, allVoted, ranking, recap } from './logic.js';
+import { SONGS, YEARS, allVoted, ranking, recap, playlist } from './logic.js';
 import { store, demo } from './store.js';
 import previews from './previews.js';
 import videos from './videos.js';
@@ -183,7 +196,8 @@ const third = song => { const [title, artist] = parts(song); return box('div', {
 async function rejoin() {
   const c = location.hash.slice(1);
   try {
-    if (c && (await store.get(c))?.players?.[me]) return store.listen(c, r => render(c, r));
+    const room = c && await store.get(c);
+    if (room && (room.players?.[me] || room.host === me)) return store.listen(c, r => render(c, r));
   } catch (e) { fail(e); }
   start();
 }
@@ -196,25 +210,30 @@ function start() {
   const join = el('button', 'Raum beitreten', { className: 'primary' });
   const create = el('button', 'Neuen Raum erstellen', { type: 'button', className: 'ghost', onclick: () => enter(true) });
 
-  async function enter(isNew) {
+  // display: Gerät am Fernseher, spielt ab, stimmt aber nicht mit ab
+  const tv = el('button', 'Fernseher-Anzeige starten (iPad)', { type: 'button', className: 'ghost', onclick: () => enter(true, true) });
+
+  async function enter(isNew, display) {
     const n = name.value.trim();
-    if (!n) { error.textContent = 'Gib zuerst deinen Namen ein.'; return name.focus(); }
+    if (!display && !n) { error.textContent = 'Gib zuerst deinen Namen ein.'; return name.focus(); }
     const c = isNew ? Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.random() * 24 | 0]).join('') : code.value.trim().toUpperCase();
     if (!/^[A-Z]{4}$/.test(c)) { error.textContent = 'Der Raumcode hat vier Buchstaben. Du bekommst ihn vom Host.'; return code.focus(); }
-    join.disabled = create.disabled = true;
+    join.disabled = create.disabled = tv.disabled = true;
     try {
       const room = await store.get(c);
       if (!isNew && !room) {
         error.textContent = `Raum ${c} gibt es nicht. Frag den Host nach dem Code.`;
-        join.disabled = create.disabled = false;
+        join.disabled = create.disabled = tv.disabled = false;
         return;
       }
       if (isNew) await store.set(c, 'host', me);
-      await store.set(c, 'players/' + me, n);
-      memory.setItem('name', n);
+      if (!display) {
+        await store.set(c, 'players/' + me, n);
+        memory.setItem('name', n);
+      }
       location.hash = c;
       store.listen(c, r => render(c, r));
-    } catch (e) { join.disabled = create.disabled = false; fail(e); }
+    } catch (e) { join.disabled = create.disabled = tv.disabled = false; fail(e); }
   }
 
   app.replaceChildren(
@@ -224,7 +243,7 @@ function start() {
       el('label', 'Dein Name', { htmlFor: 'name' }), name,
       el('label', 'Raumcode', { htmlFor: 'code' }), code,
       error,
-      box('div', { className: 'actions' }, join, create),
+      box('div', { className: 'actions' }, join, create, tv),
     ),
     el('p', demo ? 'Demo-Modus: nur mehrere Tabs auf diesem Gerät.' : 'Wer den Raum erstellt, spielt die Musik ab.', { className: 'meta' }),
   );
@@ -245,6 +264,10 @@ function render(code, room) {
   const seen = room.seen?.[year] ?? -1; // bis zu welchem Lied aufgedeckt ist
   const now = room.now?.[year] ?? 0;
   const voting = room.voting?.[year];
+  const tied = room.runoff?.[year]?.songs; // beim Stechen nur diese Lieder
+  const round = room.runoff?.[year]?.round ?? 0;
+  const key = year + '/' + round;
+  const isDisplay = isHost && !(me in players);
 
   if (voting && !revealed && allVoted(players, votes)) return void write('revealed/' + year, true);
 
@@ -264,30 +287,30 @@ function render(code, room) {
     else play(now);
   }
 
-  const selected = choice?.year === year ? choice.i : votes[me];
+  const selected = choice?.key === key ? choice.i : votes[me];
   const playable = song => previews[song] || videos[song];
 
   function row(song, i) {
     const hidden = !voting && i > seen;
     const [title, artist] = parts(song);
     const label = box('span', {}, hidden ? 'kommt noch' : title, !hidden && el('small', artist + (playable(song) ? '' : ' · ohne Hörprobe')));
-    const clickable = voting || (isHost && !hidden);
+    const clickable = voting ? !isDisplay : isHost && !hidden;
     const node = box(clickable ? 'button' : 'div', {
       className: 'row' + (hidden ? ' off' : '') + (!voting && i === now && seen >= 0 ? ' now' : ''),
     }, el('i', String(i + 1)), label);
     if (!hidden && !voting) once(label, 'wipe', `${year}:row:${i}`);
-    if (voting) node.ariaPressed = String(selected === i);
-    if (clickable) node.onclick = voting ? () => { choice = { year, i }; render(code, room); } : () => play(i);
+    if (voting && !isDisplay) node.ariaPressed = String(selected === i);
+    if (clickable) node.onclick = voting ? () => { choice = { key, i }; render(code, room); } : () => play(i);
     const listen = voting && isHost && playable(song)
       && el('button', 'Hören', { className: 'listen', ariaLabel: 'Anhören: ' + title, onclick: () => play(i) });
     return box('li', {}, node, listen);
   }
-  const chart = () => box('ol', { className: 'chart' + (voting && selected !== undefined ? ' picked' : '') }, ...songs.map(row));
+  const chart = () => box('ol', { className: 'chart' + (voting && selected !== undefined ? ' picked' : '') }, ...songs.map((song, i) => (!voting || !tied || tied.includes(i)) && row(song, i)));
 
   const names = Object.values(players).join(', ');
   const nodes = [
     box('header', {}, el('span', 'Jahrgang'), el('span', year)),
-    el('p', `Raum ${code} · ${names}`, { className: 'meta' }),
+    el('p', `Raum ${code}${names && ' · ' + names}`, { className: 'meta' }),
   ];
 
   const bar = [];
@@ -295,7 +318,7 @@ function render(code, room) {
   const prevYear = () => el('button', 'Voriges Jahr', { className: 'ghost', onclick: () => goTo(index - 1) });
 
   if (revealed) {
-    if (stoppedFor !== year) { stoppedFor = year; stop(); }
+    if (stoppedFor !== key) { stoppedFor = key; stop(); }
     const places = ranking(songs, players, votes);
     const winners = places.filter(p => p.place === 1);
     places.forEach(({ song, names, place }, i) => {
@@ -305,15 +328,17 @@ function render(code, room) {
       const card = place === 1
         ? box('div', { className: 'result win' }, el('i', '1'), third(song), who)
         : box('div', { className: 'result' }, el('i', String(place)), el('strong', parts(song)[0]), el('div', parts(song)[1]), who);
-      if (place === 1 && winners.length > 1) card.prepend(el('div', 'Geteilter Sieg'));
-      nodes.push(once(card, 'result', `${year}:result:${i}`, delay));
+      if (place === 1 && winners.length > 1) card.prepend(el('div', 'Gleichstand'));
+      nodes.push(once(card, 'result', `${key}:result:${i}`, delay));
     });
     if (!places.length) nodes.push(el('p', 'In diesem Jahr wurde nicht abgestimmt.'));
     if (isHost) for (const { song } of winners) {
       if (playable(song)) nodes.push(el('button', 'Anhören: ' + parts(song)[0], { className: 'ghost', onclick: () => play(songs.indexOf(song)) }));
     }
 
-    const finale = index === YEARS.length - 1;
+    const tie = winners.length > 1;
+    const finale = index === YEARS.length - 1 && !tie;
+    if (tie) nodes.push(el('p', 'Gleichstand! Diese Lieder gehen ins Stechen.', { className: 'ask' }));
     if (finale) nodes.push(el('p', 'Das war das letzte Jahr.', { className: 'ask' }));
     const back = recap(SONGS, players, room);
     if (finale || showRecap) {
@@ -322,22 +347,42 @@ function render(code, room) {
       nodes.push(box('ol', { className: 'chart recap' }, ...back.years.map(({ year: y, winners: w }) =>
         line(y, w.map(song => parts(song)[0]).join(' und ') || 'keine Stimmen', w.map(song => parts(song)[1]).join(' und ')))));
       nodes.push(el('h2', 'Am häufigsten mit der Gruppe'));
-      nodes.push(box('ol', { className: 'chart' }, ...back.matches.map(({ name, n }) => line(String(n), name, `${n} von ${back.years.length} Jahren`))));
+      nodes.push(box('ol', { className: 'chart' }, ...back.matches.map(({ name, n }) => line(String(n), name, `${n} von ${back.years.length} ${back.years.length === 1 ? 'Jahr' : 'Jahren'}`))));
     }
-    if (!finale && back.years.length > 1) nodes.push(el('button', showRecap ? 'Rückblick ausblenden' : 'Rückblick bisher', {
+    const list = playlist(SONGS, players, room);
+    if ((finale || showRecap) && list.length) {
+      nodes.push(el('h2', `Eure Playlist (${list.length})`));
+      nodes.push(box('ol', { className: 'chart recap' }, ...list.map(({ year: y, song }) =>
+        box('li', {}, box(isHost ? 'button' : 'div', { className: 'row', onclick: isHost ? () => playSong(song) : null },
+          el('i', y), box('span', {}, parts(song)[0], el('small', parts(song)[1])))))));
+      // Sammel-Link: YouTube baut daraus eine Wiedergabeliste mit den ganzen Liedern
+      const ids = list.map(e => videos[e.song]).filter(Boolean);
+      if (ids.length) nodes.push(el('a', `Auf YouTube abspielen (${ids.length} von ${list.length})`, {
+        className: 'link', target: '_blank', rel: 'noopener', href: 'https://www.youtube.com/watch_videos?video_ids=' + ids.join(','),
+      }));
+    }
+    if (!finale && back.years.length) nodes.push(el('button', showRecap ? 'Playlist ausblenden' : 'Playlist und Rückblick', {
       className: 'ghost', onclick: () => { showRecap = !showRecap; render(code, room); },
     }));
 
     if (isHost) {
-      if (!finale) bar.push(el('button', 'Nächstes Jahr', { className: 'primary', onclick: () => goTo(index + 1) }));
+      if (tie) bar.push(el('button', 'Stechen starten', { className: 'primary', onclick: () => {
+        stop();
+        // Reihenfolge wichtig: sonst würde mit den alten Stimmen sofort wieder aufgedeckt
+        write('votes/' + year, null);
+        write('revealed/' + year, null);
+        write('runoff/' + year, { round: round + 1, songs: winners.map(w => songs.indexOf(w.song)) });
+      } }));
+      else if (!finale) bar.push(el('button', 'Nächstes Jahr', { className: 'primary', onclick: () => goTo(index + 1) }));
       if (index > 0) bar.push(prevYear());
-    } else if (!finale) nodes.push(el('p', 'Der Host startet gleich das nächste Jahr.', { className: 'meta' }));
+    } else if (!finale) nodes.push(el('p', tie ? 'Gleich wird noch einmal abgestimmt.' : 'Der Host startet gleich das nächste Jahr.', { className: 'meta' }));
   } else if (!voting) {
     if (seen < 0) {
       // Lobby: Raumcode groß, damit alle beitreten können
       const link = location.href;
       nodes.push(
         el('div', code, { className: 'code' }),
+        el('p', `Mitmachen: ${location.host}${location.pathname.replace(/index\.html$/, '')}`),
         el('p', `${Object.keys(players).length} dabei. ${isHost ? 'Schick den Link, dann starte das erste Lied.' : 'Gleich startet der Host das erste Lied.'}`),
       );
       if (isHost) {
@@ -368,7 +413,7 @@ function render(code, room) {
     }
   } else {
     nodes.push(
-      el('h1', `Dein Hit ${year}?`, { className: 'ask' }),
+      el('h1', tied ? `Stechen ${year}` : isDisplay ? `Euer Hit ${year}?` : `Dein Hit ${year}?`, { className: 'ask' }),
       el('p', `Abgestimmt: ${Object.keys(votes).length} von ${Object.keys(players).length}`, { role: 'status' }),
       chart(),
     );
@@ -377,7 +422,7 @@ function render(code, room) {
     }));
     if (isHost && isPlaying()) bar.push(el('button', 'Pause', { onclick: pause }));
     const saved = selected !== undefined && selected === votes[me];
-    bar.push(el('button', saved ? 'Gespeichert. Zum Ändern neu wählen.' : selected === undefined ? 'Wähle ein Lied' : 'Stimme abgeben: ' + parts(songs[selected])[0], {
+    if (!isDisplay) bar.push(el('button', saved ? 'Gespeichert. Zum Ändern neu wählen.' : selected === undefined ? 'Wähle ein Lied' : 'Stimme abgeben: ' + parts(songs[selected])[0], {
       className: 'primary', disabled: saved || selected === undefined, onclick: () => write(`votes/${year}/${me}`, selected),
     }));
   }

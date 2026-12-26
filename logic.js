@@ -82,6 +82,10 @@ export const recap = (allSongs, players, room) => {
   return { years, matches };
 };
 
+// Ein Lied pro aufgedecktem Jahr mit eindeutigem Sieger; Gleichstände fehlen bis zum Stechen.
+export const playlist = (allSongs, players, room) =>
+  recap(allSongs, players, room).years.filter(y => y.winners.length === 1).map(({ year, winners }) => ({ year, song: winners[0] }));
+
 export const allVoted = (players, votes) =>
   Object.keys(players).length > 0 && Object.keys(players).every(id => id in votes);
 

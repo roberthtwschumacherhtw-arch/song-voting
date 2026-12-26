@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { SONGS, allVoted, tally, pick, pickVideo, ranking, recap } from './logic.js';
+import { SONGS, allVoted, tally, pick, pickVideo, ranking, recap, playlist } from './logic.js';
 
 for (const list of Object.values(SONGS)) assert.equal(new Set(list).size, 10);
 
@@ -24,4 +24,6 @@ assert.deepEqual(ranking(['x', 'y'], trio, { a: 1, b: 1, c: 0 }).map(e => [e.son
 const back = recap({ 2000: ['x', 'y'], 2001: ['x', 'y'] }, trio, { revealed: { 2000: true }, votes: { 2000: { a: 1, b: 1, c: 0 } } });
 assert.deepEqual(back.years, [{ year: '2000', winners: ['y'] }]);
 assert.deepEqual(back.matches.map(m => m.n), [1, 1, 0]);
+const twoYears = { 2000: ['x', 'y'], 2001: ['x', 'y'] };
+assert.deepEqual(playlist(twoYears, trio, { revealed: { 2000: true, 2001: true }, votes: { 2000: { a: 1 }, 2001: { a: 0, b: 1 } } }), [{ year: '2000', song: 'y' }]);
 console.log('ok');
