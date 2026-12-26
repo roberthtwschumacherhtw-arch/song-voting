@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { SONGS, allVoted, tally, pick, pickVideo } from './logic.js';
+import { SONGS, allVoted, tally, pick, pickVideo, ranking, recap } from './logic.js';
 
 for (const list of Object.values(SONGS)) assert.equal(new Set(list).size, 10);
 
@@ -18,4 +18,10 @@ assert.equal(pick('Yellow – Coldplay', [hit('Coldplay', 'Clocks')]), undefined
 const video = (title, channelTitle) => ({ snippet: { title, channelTitle } });
 assert.equal(pickVideo("It's My Life – Bon Jovi", [video('It&#39;s My Life', 'Bon Jovi - Topic'), video('Bon Jovi - It&#39;s My Life (Official Music Video)', 'BonJoviVEVO')]).snippet.channelTitle, 'BonJoviVEVO');
 assert.equal(pickVideo('Yellow – Coldplay', [video('Coldplay Yellow (Karaoke)', 'Coldplay')]), undefined);
+const trio = { a: 'A', b: 'B', c: 'C' };
+assert.deepEqual(ranking(['x', 'y', 'z'], trio, { a: 0, b: 1 }).map(e => [e.song, e.place]), [['x', 1], ['y', 1]]);
+assert.deepEqual(ranking(['x', 'y'], trio, { a: 1, b: 1, c: 0 }).map(e => [e.song, e.place]), [['y', 1], ['x', 2]]);
+const back = recap({ 2000: ['x', 'y'], 2001: ['x', 'y'] }, trio, { revealed: { 2000: true }, votes: { 2000: { a: 1, b: 1, c: 0 } } });
+assert.deepEqual(back.years, [{ year: '2000', winners: ['y'] }]);
+assert.deepEqual(back.matches.map(m => m.n), [1, 1, 0]);
 console.log('ok');

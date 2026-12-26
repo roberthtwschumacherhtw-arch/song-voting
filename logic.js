@@ -63,6 +63,25 @@ export function pickVideo(song, items) {
   return moving.find(byArtist) ?? moving.find(official) ?? fits.find(byArtist);
 }
 
+// Nur gewählte Songs; bei Gleichstand teilen sich mehrere denselben Platz.
+export const ranking = (songs, players, votes) => {
+  const list = tally(songs, players, votes).filter(e => e.names.length);
+  return list.map(e => ({ ...e, place: list.findIndex(o => o.names.length === e.names.length) + 1 }));
+};
+
+// Rückblick über alle aufgedeckten Jahre: Sieger je Jahr und wie oft jeder mit der Gruppe lag.
+export const recap = (allSongs, players, room) => {
+  const hits = Object.fromEntries(Object.keys(players).map(id => [id, 0]));
+  const years = Object.entries(allSongs).filter(([year]) => room.revealed?.[year]).map(([year, songs]) => {
+    const votes = room.votes?.[year] ?? {};
+    const winners = ranking(songs, players, votes).filter(e => e.place === 1).map(e => e.song);
+    for (const id in hits) if (winners.includes(songs[votes[id]])) hits[id]++;
+    return { year, winners };
+  });
+  const matches = Object.entries(hits).map(([id, n]) => ({ name: players[id], n })).sort((a, b) => b.n - a.n);
+  return { years, matches };
+};
+
 export const allVoted = (players, votes) =>
   Object.keys(players).length > 0 && Object.keys(players).every(id => id in votes);
 
